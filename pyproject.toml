@@ -1,7 +1,28 @@
 [project]
 name = "meal-planner"
 version = "0.1.0"
-description = "Add your description here"
+description = "Planificator de mese pe baza prețurilor Lidl"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "pdfplumber>=0.11.11",
+    "psycopg[binary]>=3.3.9",
+]
+
+[project.scripts]
+lidl-ingest = "lidl_ingest.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["lidl_ingest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

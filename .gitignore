@@ -8,3 +8,12 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Local secrets (DATABASE_URL, POSTGRES_PASSWORD)
+.env
+
+# Local PDFs and outputs
+data/
+*.csv
+
+.DS_Store

@@ -1,0 +1,27 @@
+# Postgres 16 local pentru meal-planner.
+#   docker compose up -d
+# Fișierele din sql/ rulează automat doar când volumul e gol (prima pornire).
+# Portul 5433, pentru că pe 5432 rulează Postgres-ul din Homebrew.
+services:
+  db:
+    image: postgres:16
+    container_name: lidl-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: mealplanner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?setează POSTGRES_PASSWORD în .env}
+    ports:
+      - "5433:5432"
+    volumes:
+      - lidl_pgdata:/var/lib/postgresql/data
+      - ./sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d mealplanner"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  lidl_pgdata:
+    external: true   # creat deja cu `docker run`; datele rămân la recrearea containerului

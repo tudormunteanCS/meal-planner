@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FadeIn } from '@/components/FadeIn';
 import { RecipeCard } from '@/components/RecipeCard';
 import { CardSkeleton, ErrorState } from '@/components/ScreenState';
-import { formatLei, WEEKDAYS } from '@/lib/format';
+import { formatDinners, formatLei, formatPortions } from '@/lib/format';
 import { useRecipes } from '@/lib/queries';
 import { colors, space } from '@/lib/theme';
 
@@ -22,8 +22,9 @@ export default function PlanScreen() {
     );
   }
 
-  const week = recipes?.slice(0, 7) ?? [];
-  const weekCost = week.reduce((sum, r) => sum + (r.estimated_cost_ron ?? 0), 0);
+  const list = recipes ?? [];
+  const totalCost = list.reduce((sum, r) => sum + (r.estimated_cost_ron ?? 0), 0);
+  const totalPortions = list.reduce((sum, r) => sum + r.servings, 0);
 
   return (
     <ScrollView
@@ -38,17 +39,18 @@ export default function PlanScreen() {
           Săptămâna ta
         </Text>
         <Text style={styles.subtitle}>
-          {recipes ? `${week.length} cine  ·  aprox. ${formatLei(weekCost)}` : ' '}
+          {recipes
+            ? `${formatDinners(list.length)}  ·  ${formatPortions(totalPortions)}  ·  aprox. ${formatLei(totalCost)}`
+            : ' '}
         </Text>
       </View>
 
       {isPending
         ? [0, 1].map((i) => <CardSkeleton key={i} />)
-        : week.map((recipe, index) => (
+        : list.map((recipe, index) => (
             <FadeIn key={recipe.slug} index={index}>
               <RecipeCard
                 recipe={recipe}
-                dayLabel={WEEKDAYS[index] ?? ''}
                 onPress={() => router.push({ pathname: '/recipe/[slug]', params: { slug: recipe.slug } })}
               />
             </FadeIn>

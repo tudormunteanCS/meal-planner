@@ -20,4 +20,11 @@ Documentație interactivă: http://localhost:8000/docs
 Lista de cumpărături alege, pentru fiecare ingredient, produsul care acoperă cantitatea necesară cel mai ieftin
 (pachete întregi; produsele „per kg” la gramaj exact), vezi `app/units.py`.
 
-Pozele rețetelor sunt în `static/recipes/<slug>.jpg`; sursele și licențele în `static/recipes/CREDITS.md`.
+Fiecare rețetă are o poză obligatorie: în bază (`planner.image`, legată prin `recipe.image_id NOT NULL`) stau
+calea, hash-ul sha256, dimensiunile și atribuirea (autor, licență, sursă); fișierul e în `static/recipes/<slug>.jpg`.
+De ce nu octeții în Postgres: vezi antetul din `sql/005_recipe_images.sql`. După ce înlocuiești o poză:
+
+```bash
+uv run python -m app.images            # verifică fișierele față de bază
+uv run python -m app.images --update   # rescrie hash-ul și dimensiunile după fișiere
+```

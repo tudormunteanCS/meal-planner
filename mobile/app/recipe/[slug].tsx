@@ -1,13 +1,15 @@
 import { Image } from 'expo-image';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { NutritionSummary } from '@/components/NutritionSummary';
 import { formatLei, formatMinutes } from '@/lib/format';
 import { useRecipe } from '@/lib/queries';
 import { colors, radius, space } from '@/lib/theme';
 
 export default function RecipeScreen() {
   const { slug } = useLocalSearchParams<{ slug: string }>();
+  const router = useRouter();
   const { data: recipe } = useRecipe(slug);
 
   if (!recipe) {
@@ -41,6 +43,16 @@ export default function RecipeScreen() {
           <Text style={styles.meta}>{meta}</Text>
           {recipe.description ? <Text style={styles.description}>{recipe.description}</Text> : null}
         </View>
+
+        {recipe.nutrition ? (
+          <View style={styles.block}>
+            <Text style={styles.section}>Nutriție estimată / porție</Text>
+            <NutritionSummary
+              nutrition={recipe.nutrition}
+              onPress={() => router.push({ pathname: '/nutrition/[slug]', params: { slug: recipe.slug } })}
+            />
+          </View>
+        ) : null}
 
         <View style={styles.block}>
           <Text style={styles.section}>Ingrediente</Text>

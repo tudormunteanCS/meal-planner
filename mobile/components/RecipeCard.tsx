@@ -9,7 +9,7 @@ import { PressableScale } from './PressableScale';
 
 type Props = {
   recipe: Recipe;
-  dayLabel: string;
+  dayLabel?: string;
   onPress: () => void;
 };
 
@@ -22,7 +22,7 @@ export function RecipeCard({ recipe, dayLabel, onPress }: Props) {
     <PressableScale
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${dayLabel}: ${recipe.name}, ${meta}`}
+      accessibilityLabel={[dayLabel, `${recipe.name}, ${meta}`].filter(Boolean).join(': ')}
       accessibilityHint="Deschide rețeta"
     >
       <Image
@@ -34,7 +34,7 @@ export function RecipeCard({ recipe, dayLabel, onPress }: Props) {
         accessible={false}
       />
       <View style={styles.text}>
-        <Text style={styles.day}>{dayLabel}</Text>
+        {dayLabel ? <Text style={styles.day}>{dayLabel}</Text> : null}
         <Text style={styles.name} numberOfLines={2}>
           {recipe.name}
         </Text>

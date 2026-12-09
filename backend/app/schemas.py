@@ -28,6 +28,18 @@ class RecipeIngredient(BaseModel):
     product: ProductRef | None  # cel mai ieftin produs Lidl potrivit, None dacă nu există
 
 
+class Nutrition(BaseModel):
+    """Valori estimate per porție, din ingrediente (sql/004_recipe_nutrition.sql)."""
+
+    kcal: float
+    protein_g: float
+    fat_g: float
+    carbs_g: float
+    fiber_g: float | None
+    complete: bool       # False: un ingredient obligatoriu nu are nutriție sau conversie în grame
+    source: str          # 'estimat' sau 'manual'
+
+
 class Recipe(BaseModel):
     id: int
     slug: str
@@ -39,10 +51,11 @@ class Recipe(BaseModel):
     total_minutes: int | None
     tags: list[str]
     steps: list[str]
-    image_url: str | None
+    image_url: str  # fiecare rețetă are poză (planner.image, NOT NULL)
     estimated_cost_ron: float | None
     cost_per_serving_ron: float | None
     cost_complete: bool
+    nutrition: Nutrition | None  # None până la prima estimare
     ingredients: list[RecipeIngredient]
 
 

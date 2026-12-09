@@ -1,6 +1,6 @@
 """API-ul pentru aplicația mobilă.
 
-    GET /recipes        rețetele active, cu ingrediente, poză și cost estimat
+    GET /recipes        rețetele active, cu ingrediente, poză, cost și nutriție estimate
     GET /shopping-list  ce trebuie cumpărat de la Lidl pentru rețete (toate active, sau ?recipes=a,b)
 
 Rulare (din backend/):  uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
@@ -11,7 +11,6 @@ from __future__ import annotations
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from decimal import Decimal
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -19,8 +18,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .db import create_pool
+from .images import STATIC_DIR
 from .schemas import (
     NeededItem,
+    Nutrition,
     ProductRef,
     Recipe,
     RecipeIngredient,
@@ -28,9 +29,8 @@ from .schemas import (
     ShoppingItem,
     ShoppingList,
 )
-from .units import IngredientUnits, ProductOption, cheapest_purchase
+from .units import IngredientUnits, ProductOption, median_purchase
 
-STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 HIDDEN_TAGS = {"mock"}  # etichete interne, nu se trimit aplicației
 
 
@@ -57,10 +57,14 @@ def _num(value) -> float | None:
     return None if value is None else float(value)
 
 
-def _image_url(request: Request, slug: str) -> str | None:
-    if (STATIC_DIR / "recipes" / f"{slug}.jpg").is_file():
-        return str(request.url_for("static", path=f"recipes/{slug}.jpg"))
-    return None
+def _image_url(request: Request, path: str, sha256: str) -> str:
+    """URL-ul pozei din planner.image (path relativ la static/).
+
+    ?v=<începutul hash-ului>: aplicația (expo-image) ține pozele în cache după URL, așa că o poză
+    înlocuită ar rămâne veche până la reinstalare fără un URL nou. Hash-ul se schimbă doar odată cu
+    conținutul (nu la o simplă copiere a fișierului, ca data modificării).
+    """
+    return f"{request.url_for('static', path=path)}?v={sha256[:12]}"
 
 
 @app.get("/health")
@@ -74,7 +78,9 @@ def health(request: Request) -> dict[str, str]:
 
 RECIPES_SQL = """
 SELECT id, slug, name_ro, description, servings, prep_minutes, cook_minutes, steps, tags,
-       ingredients, estimated_cost_ron, estimated_cost_per_serving_ron, cost_complete
+       ingredients, estimated_cost_ron, estimated_cost_per_serving_ron, cost_complete,
+       kcal_per_serving, protein_g_per_serving, fat_g_per_serving, carbs_g_per_serving,
+       fiber_g_per_serving, nutrition_complete, nutrition_source, image_path, image_sha256
 FROM planner.recipe_detail
 WHERE is_active
 ORDER BY id
@@ -108,6 +114,21 @@ def _recipe_ingredient(line: dict) -> RecipeIngredient:
     )
 
 
+def _nutrition(r: dict) -> Nutrition | None:
+    keys = ("kcal_per_serving", "protein_g_per_serving", "fat_g_per_serving", "carbs_g_per_serving")
+    if any(r[k] is None for k in keys):
+        return None
+    return Nutrition(
+        kcal=float(r["kcal_per_serving"]),
+        protein_g=float(r["protein_g_per_serving"]),
+        fat_g=float(r["fat_g_per_serving"]),
+        carbs_g=float(r["carbs_g_per_serving"]),
+        fiber_g=_num(r["fiber_g_per_serving"]),
+        complete=r["nutrition_complete"],
+        source=r["nutrition_source"] or "estimat",
+    )
+
+
 @app.get("/recipes", response_model=list[Recipe])
 def list_recipes(request: Request) -> list[Recipe]:
     with request.app.state.pool.connection() as conn:
@@ -128,10 +149,11 @@ def list_recipes(request: Request) -> list[Recipe]:
                 total_minutes=None if prep is None and cook is None else (prep or 0) + (cook or 0),
                 tags=[t for t in r["tags"] if t not in HIDDEN_TAGS],
                 steps=r["steps"],
-                image_url=_image_url(request, r["slug"]),
+                image_url=_image_url(request, r["image_path"], r["image_sha256"]),
                 estimated_cost_ron=_num(r["estimated_cost_ron"]),
                 cost_per_serving_ron=_num(r["estimated_cost_per_serving_ron"]),
                 cost_complete=r["cost_complete"],
+                nutrition=_nutrition(r),
                 ingredients=[_recipe_ingredient(line) for line in r["ingredients"]],
             )
         )
@@ -254,7 +276,7 @@ def shopping_list(
             continue
 
         ing = IngredientUnits(unit, n["grams_per_piece"], n["grams_per_ml"])
-        purchase = cheapest_purchase(n["needed"], ing, options[n["ingredient_id"]])
+        purchase = median_purchase(n["needed"], ing, options[n["ingredient_id"]])
         if purchase is None:
             unavailable.append(needed_item)
             continue

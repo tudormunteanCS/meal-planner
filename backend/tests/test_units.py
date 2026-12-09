@@ -1,6 +1,6 @@
 from decimal import Decimal as D
 
-from app.units import IngredientUnits, ProductOption, cheapest_purchase, convert, plan_purchase
+from app.units import IngredientUnits, ProductOption, median_purchase, convert, plan_purchase
 
 ONION = IngredientUnits("g", D(150), None)
 OIL = IngredientUnits("ml", None, D("0.92"))
@@ -39,7 +39,7 @@ def test_pack_count_rounds_up_but_not_on_exact_multiples():
 def test_small_need_prefers_small_pack_over_cheapest_per_litre():
     bottle = product(1, "8.49", 1000, "ml", ppu="8.49", per_unit="l")
     jerrycan = product(2, "39.99", 5000, "ml", ppu="7.998", per_unit="l")
-    best = cheapest_purchase(D(200), OIL, [jerrycan, bottle])
+    best = median_purchase(D(200), OIL, [jerrycan, bottle])
     assert best.product.product_id == 1 and best.packs == 1
 
 
@@ -52,12 +52,31 @@ def test_canned_goods_sold_in_ml_cover_grams_via_density():
 def test_eggs_by_the_box():
     box10 = product(1, "10.99", 10, "buc", ppu="1.099", per_unit="buc")
     box30 = product(2, "23.99", 30, "buc", ppu="0.7997", per_unit="buc")
-    best = cheapest_purchase(D(8), EGGS, [box10, box30])
+    best = median_purchase(D(8), EGGS, [box10, box30])
     assert best.product.product_id == 1 and best.cost_ron == D("10.99")
-    best = cheapest_purchase(D(25), EGGS, [box10, box30])
-    assert best.product.product_id == 2
+    # din 2 produse rămâne doar cel de deasupra medianei (cutia de 10), chiar dacă 30 ar fi mai ieftin
+    best = median_purchase(D(25), EGGS, [box10, box30])
+    assert best.product.product_id == 1 and best.packs == 3
+
+
+def test_picks_the_middle_brand_not_the_cheapest():
+    cheap = product(1, "2.49", 500, "g", ppu="4.98", per_unit="kg")
+    middle = product(2, "3.79", 500, "g", ppu="7.58", per_unit="kg")
+    premium = product(3, "5.39", 500, "g", ppu="10.78", per_unit="kg")
+    pasta_units = IngredientUnits("g", None, None)
+    best = median_purchase(D(250), pasta_units, [premium, cheap, middle])
+    assert best.product.product_id == 2 and best.cost_ron == D("3.79")
+
+
+def test_middle_tier_still_avoids_buying_a_huge_pack():
+    cheap_jerrycan = product(1, "34.99", 5000, "ml", ppu="6.998", per_unit="l")
+    middle_jerrycan = product(2, "44.99", 5000, "ml", ppu="8.998", per_unit="l")
+    middle_bottle = product(3, "9.29", 1000, "ml", ppu="9.29", per_unit="l")
+    premium_bottle = product(4, "9.99", 1000, "ml", ppu="9.99", per_unit="l")
+    best = median_purchase(D(200), OIL, [cheap_jerrycan, middle_jerrycan, middle_bottle, premium_bottle])
+    assert best.product.product_id == 3
 
 
 def test_no_usable_option_returns_none():
     unparsed = product(1, "1.99")
-    assert cheapest_purchase(D(1), ONION, [unparsed]) is None
+    assert median_purchase(D(1), ONION, [unparsed]) is None

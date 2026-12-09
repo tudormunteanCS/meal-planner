@@ -8,10 +8,12 @@ export const queryKeys = {
   shoppingList: ['shopping-list'] as const,
 };
 
+const fetchRecipes = () => api.get<Recipe[]>('/recipes');
+
 export function useRecipes() {
   return useQuery({
     queryKey: queryKeys.recipes,
-    queryFn: () => api.get<Recipe[]>('/recipes'),
+    queryFn: fetchRecipes,
   });
 }
 
@@ -19,7 +21,7 @@ export function useRecipe(slug: string) {
   // Detaliile vin din aceeași listă (deja în cache după tabul Plan), fără alt request.
   return useQuery({
     queryKey: queryKeys.recipes,
-    queryFn: () => api.get<Recipe[]>('/recipes'),
+    queryFn: fetchRecipes,
     select: (recipes) => recipes.find((r) => r.slug === slug),
   });
 }
@@ -27,6 +29,7 @@ export function useRecipe(slug: string) {
 export function useShoppingList() {
   return useQuery({
     queryKey: queryKeys.shoppingList,
+    // Fără ?recipes=, backend-ul ia toate rețetele active, adică exact cele afișate în Plan.
     queryFn: () => api.get<ShoppingList>('/shopping-list'),
   });
 }

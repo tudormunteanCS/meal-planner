@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BudgetTooLowState } from '@/components/MinimumBudget';
 import { ErrorState } from '@/components/ScreenState';
+import { budgetTooLowOf } from '@/lib/api';
 import { formatLei, formatQuantity } from '@/lib/format';
 import { useShoppingList } from '@/lib/queries';
 import { colors, space } from '@/lib/theme';
@@ -16,9 +18,14 @@ export default function ShoppingListScreen() {
   const [checked, setChecked] = useState<Set<string>>(new Set());
 
   if (isError && !data) {
+    const budgetTooLow = budgetTooLowOf(error);
     return (
       <View style={[styles.screen, { paddingTop: insets.top }]}>
-        <ErrorState error={error} onRetry={() => refetch()} />
+        {budgetTooLow ? (
+          <BudgetTooLowState detail={budgetTooLow} />
+        ) : (
+          <ErrorState error={error} onRetry={() => refetch()} />
+        )}
       </View>
     );
   }

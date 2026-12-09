@@ -92,3 +92,11 @@ class ShoppingList(BaseModel):
     groups: list[ShoppingGroup]
     pantry: list[NeededItem]       # de verificat acasă (sare, ulei...), necumpărate implicit
     unavailable: list[NeededItem]  # fără produs potrivit sau fără conversie de unitate
+
+
+class BudgetInfo(BaseModel):
+    recipes: int                         # câte rețete ar avea planul (limit, sau mai puține dacă nu sunt)
+    servings: int | None                 # porțiile din fiecare rețetă (None: porțiile din bază)
+    min_budget_ron: float | None         # cele mai ieftine `recipes` rețete; None: nicio rețetă cu cost
+    min_budget_lei: int | None           # același minim, rotunjit în sus la lei întregi (cât se poate alege)
+    estimated_budget_ron: float | None   # planul fără limită de buget (primele rețete, în ordinea planului)

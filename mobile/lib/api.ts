@@ -56,9 +56,36 @@ const validationDetailSchema = z.array(
   z.object({ loc: z.array(z.union([z.string(), z.number()])), msg: z.string() }),
 );
 
-/** `detail` ca text: mesajul direct (404) sau „store: String should match…” pentru un 422. */
+/**
+ * 422 cu `detail.code = "budget_too_low"`: filtrele sunt corecte, dar nicio combinație de rețete nu
+ * încape în buget. Aplicația arată atunci bugetul minim (vezi components/BudgetTooLowState).
+ */
+const budgetTooLowSchema = z.object({
+  code: z.literal('budget_too_low'),
+  message: z.string(),
+  budget_ron: z.number(),
+  min_budget_ron: z.number(),
+  recipes: z.number(),
+  servings: z.number().nullable(),
+});
+
+export type BudgetTooLow = z.infer<typeof budgetTooLowSchema>;
+
+/** Detaliile bugetului prea mic, dacă eroarea e asta; altfel null. */
+export function budgetTooLowOf(error: unknown): BudgetTooLow | null {
+  if (!(error instanceof ApiError) || error.status !== 422) return null;
+  const body = error.body;
+  const detail = body && typeof body === 'object' && 'detail' in body ? body.detail : undefined;
+  const parsed = budgetTooLowSchema.safeParse(detail);
+  return parsed.success ? parsed.data : null;
+}
+
+/** `detail` ca text: mesajul direct (404), `detail.message` sau „store: String should match…” pentru un 422. */
 function detailMessage(detail: unknown): string | undefined {
   if (typeof detail === 'string') return detail;
+  if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string') {
+    return detail.message;
+  }
   const parsed = validationDetailSchema.safeParse(detail);
   if (!parsed.success) return undefined;
   // loc = ['query', 'store']: primul element e doar sursa.

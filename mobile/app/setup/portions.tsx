@@ -5,21 +5,24 @@ import { QuestionCard } from '@/components/setup/QuestionCard';
 import { SetupStep } from '@/components/setup/SetupStep';
 import { Stepper } from '@/components/Stepper';
 import { formatPortions, mealsUnit, peopleUnit } from '@/lib/format';
-import { useSetupPlan } from '@/lib/setup/SetupPlanProvider';
+import {
+  MAX_MEALS_PER_RECIPE,
+  MAX_PEOPLE,
+  servingsPerRecipeOf,
+  useSetupPlan,
+} from '@/lib/setup/SetupPlanProvider';
 import { colors, radius, space } from '@/lib/theme';
-
-const MAX = 10;
 
 /** Explică numărul ales, nu doar întrebarea: textul se schimbă odată cu valoarea. */
 function mealsHint(meals: number): string {
   if (meals === 1) return 'Gătești pentru fiecare masă.';
-  if (meals === 2) return 'Gătești o dată, mănânci și a doua zi.';
-  return `Gătești o dată, mănânci ${meals} zile la rând.`;
+  return `Gătești o dată, mănânci de ${meals} ori.`;
 }
 
 export default function PortionsStep() {
   const { plan, update } = useSetupPlan();
-  const portions = plan.people * plan.mealsPerRecipe;
+  // Atâtea porții are fiecare rețetă din Plan (filtrul `servings`, vezi lib/filters.ts).
+  const portions = servingsPerRecipeOf(plan);
 
   return (
     <SetupStep
@@ -32,7 +35,7 @@ export default function PortionsStep() {
           <Stepper
             value={plan.people}
             onChange={(people) => update({ people })}
-            max={MAX}
+            max={MAX_PEOPLE}
             unit={peopleUnit}
             accessibilityLabel="Câți oameni mănâncă de obicei"
           />
@@ -42,7 +45,7 @@ export default function PortionsStep() {
           <Stepper
             value={plan.mealsPerRecipe}
             onChange={(mealsPerRecipe) => update({ mealsPerRecipe })}
-            max={MAX}
+            max={MAX_MEALS_PER_RECIPE}
             unit={mealsUnit}
             accessibilityLabel="Câte mese iei dintr-o rețetă"
           />

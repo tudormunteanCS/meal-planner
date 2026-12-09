@@ -2,7 +2,7 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { formatGrams, formatKcal, formatPortions } from '@/lib/format';
-import { MACROS, energyShares } from '@/lib/nutrition';
+import { FIBER_COLOR, MACROS, energyShares } from '@/lib/nutrition';
 import { useRecipe } from '@/lib/queries';
 import { colors, space } from '@/lib/theme';
 
@@ -62,13 +62,13 @@ export default function NutritionScreen() {
           ))}
           {n.fiber_g != null ? (
             <View style={styles.row}>
-              <View style={styles.dot} />
+              <View style={[styles.dot, { backgroundColor: FIBER_COLOR }]} />
               <Text style={styles.name}>Fibre</Text>
               <Text style={styles.amount}>{formatGrams(n.fiber_g)}</Text>
             </View>
           ) : null}
           <View style={styles.row}>
-            <View style={styles.dot} />
+            <View style={[styles.dot, { backgroundColor: colors.ink }]} />
             <Text style={styles.name}>Rețeta întreagă ({formatPortions(recipe.servings)})</Text>
             <Text style={styles.amount}>{formatKcal(n.kcal * recipe.servings)}</Text>
           </View>

@@ -14,6 +14,9 @@ export const MACROS: Macro[] = [
   { key: 'fat_g', label: 'Grăsimi', kcalPerGram: 9, color: '#A8A29E' },
 ];
 
+// Fibrele sunt deja în carbohidrați: au culoare proprie, dar nu intră în bara de energie.
+export const FIBER_COLOR = '#0F766E';
+
 /** Partea din energie (0–1) a fiecărui macronutrient, raportat la suma lor (nu la kcal, care e rotunjit). */
 export function energyShares(n: Nutrition): Record<Macro['key'], number> {
   const kcal = MACROS.map((m) => n[m.key] * m.kcalPerGram);

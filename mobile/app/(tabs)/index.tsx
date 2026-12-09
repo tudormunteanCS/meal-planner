@@ -3,21 +3,30 @@ import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FadeIn } from '@/components/FadeIn';
+import { BudgetTooLowState } from '@/components/MinimumBudget';
 import { RecipeCard } from '@/components/RecipeCard';
 import { CardSkeleton, ErrorState } from '@/components/ScreenState';
-import { formatDinners, formatLei, formatPortions } from '@/lib/format';
+import { budgetTooLowOf } from '@/lib/api';
+import { formatBudget, formatDinners, formatLei, formatPortions } from '@/lib/format';
 import { useRecipes } from '@/lib/queries';
+import { useSetupPlan } from '@/lib/setup/SetupPlanProvider';
 import { colors, space } from '@/lib/theme';
 
 export default function PlanScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { data: recipes, isPending, isError, error, refetch, isRefetching } = useRecipes();
+  const { plan } = useSetupPlan();
 
   if (isError && !recipes) {
+    const budgetTooLow = budgetTooLowOf(error);
     return (
       <View style={[styles.screen, { paddingTop: insets.top }]}>
-        <ErrorState error={error} onRetry={() => refetch()} />
+        {budgetTooLow ? (
+          <BudgetTooLowState detail={budgetTooLow} />
+        ) : (
+          <ErrorState error={error} onRetry={() => refetch()} />
+        )}
       </View>
     );
   }
@@ -25,6 +34,9 @@ export default function PlanScreen() {
   const list = recipes ?? [];
   const totalCost = list.reduce((sum, r) => sum + (r.estimated_cost_ron ?? 0), 0);
   const totalPortions = list.reduce((sum, r) => sum + r.servings, 0);
+  // Rețetele au fost alese să încapă în buget la porțiile planului; porțiile adăugate pe o rețetă îl
+  // pot depăși, iar asta trebuie să se vadă.
+  const overBudget = plan.weeklyBudget != null && totalCost > plan.weeklyBudget ? totalCost - plan.weeklyBudget : 0;
 
   return (
     <ScrollView
@@ -43,6 +55,12 @@ export default function PlanScreen() {
             ? `${formatDinners(list.length)}  ·  ${formatPortions(totalPortions)}  ·  aprox. ${formatLei(totalCost)}`
             : ' '}
         </Text>
+        {overBudget > 0 ? (
+          <Text style={styles.overBudget} accessibilityLiveRegion="polite">
+            Cu porțiile alese, planul depășește bugetul de {formatBudget(plan.weeklyBudget ?? 0)} cu{' '}
+            {formatLei(overBudget)}.
+          </Text>
+        ) : null}
       </View>
 
       {isPending
@@ -65,4 +83,5 @@ const styles = StyleSheet.create({
   header: { gap: space.xs, paddingHorizontal: space.xs },
   title: { fontSize: 34, fontWeight: '700', letterSpacing: -0.6, color: colors.ink },
   subtitle: { fontSize: 15, color: colors.muted, fontVariant: ['tabular-nums'] },
+  overBudget: { fontSize: 14, lineHeight: 20, color: colors.danger },
 });

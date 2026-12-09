@@ -4,7 +4,9 @@ import { QuestionCard } from '@/components/setup/QuestionCard';
 import { SetupStep } from '@/components/setup/SetupStep';
 import { WeekCoverage } from '@/components/setup/WeekCoverage';
 import { Stepper } from '@/components/Stepper';
+import { MAX_RECIPES_PER_PLAN } from '@/lib/filters';
 import { recipesUnit } from '@/lib/format';
+import { usePrefetchBudgetInfo } from '@/lib/queries';
 import {
   MEALS_PER_DAY,
   mealsPerPersonOf,
@@ -15,11 +17,11 @@ import {
 } from '@/lib/setup/SetupPlanProvider';
 import { space } from '@/lib/theme';
 
-// Toată săptămâna la MEALS_PER_DAY mese pe zi, la o masă dintr-o rețetă: 7 × 2 = 14.
-const MAX_RECIPES = 7 * MEALS_PER_DAY;
-
 export default function RecipesStep() {
   const { plan, update } = useSetupPlan();
+  // Numărul ales aici e câte rețete arată Planul (filtrul `limit`): pregătim bugetul minim și estimat
+  // pentru pasul următor.
+  usePrefetchBudgetInfo();
   const recipes = recipesPerWeekOf(plan);
   const suggested = suggestedRecipesPerWeek(plan);
 
@@ -39,7 +41,7 @@ export default function RecipesStep() {
           <Stepper
             value={recipes}
             onChange={(recipesPerWeek) => update({ recipesPerWeek })}
-            max={MAX_RECIPES}
+            max={MAX_RECIPES_PER_PLAN}
             unit={recipesUnit}
             accessibilityLabel="Câte rețete vrei să gătești săptămâna asta"
           />

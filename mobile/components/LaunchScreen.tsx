@@ -64,7 +64,10 @@ const REVEAL_REDUCED = css.keyframes({ from: { opacity: 0 }, to: { opacity: 1 } 
 
 export function LaunchScreen() {
   const reduced = useReducedMotion();
-  const { isPending } = useRecipes(); // aceeași cerere ca tabul Plan, partajată prin cache
+  // Odată ieșit, overlay-ul nu mai revine: filtrele (magazin, câte rețete) se schimbă în configurare,
+  // iar o cheie nouă ar fi din nou „pending”. Tot de atunci nu mai cerem nimic, doar ecranele o fac.
+  const [finished, setFinished] = useState(false);
+  const { isPending } = useRecipes({ enabled: !finished }); // aceeași cerere ca tabul Plan, prin cache
   const [timedOut, setTimedOut] = useState(false);
   const [minElapsed, setMinElapsed] = useState(false);
   const started = useRef(false);
@@ -74,7 +77,9 @@ export function LaunchScreen() {
     return () => clearTimeout(timer);
   }, []);
 
-  const done = (!isPending && (minElapsed || reduced)) || timedOut;
+  const done = finished || (!isPending && (minElapsed || reduced)) || timedOut;
+  // În randare, nu într-un efect: React refolosește randarea curentă, fără un cadru în plus.
+  if (done && !finished) setFinished(true);
 
   // Plasă de siguranță: splash-ul nativ nu trebuie să rămână blocat dacă nu ajungem la onLayout.
   // Tot acum pornește și intrarea primului ecran (vezi lib/launch.ts), în timp ce overlay-ul iese.

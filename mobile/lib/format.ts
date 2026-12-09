@@ -11,9 +11,9 @@ export function formatPortions(count: number): string {
   return `${count} ${count === 1 ? 'porție' : 'porții'}`;
 }
 
-/** 1 -> "1 cină", 7 -> "7 cine". */
+/** 1 -> "1 rețetă", 7 -> "7 rețete". */
 export function formatDinners(count: number): string {
-  return `${count} ${count === 1 ? 'cină' : 'cine'}`;
+  return `${count} ${count === 1 ? 'rețetă' : 'rețete'}`;
 }
 
 export function formatMinutes(minutes: number | null | undefined): string | null {
@@ -54,6 +54,11 @@ export function peopleUnit(count: number): string {
 /** 1 -> "masă", 3 -> "mese". */
 export function mealsUnit(count: number): string {
   return count === 1 ? 'masă' : 'mese';
+}
+
+/** 1 -> "porție", 3 -> "porții" (fără număr, pentru Stepper). */
+export function portionsUnit(count: number): string {
+  return count === 1 ? 'porție' : 'porții';
 }
 
 /** 1 -> "rețetă", 3 -> "rețete". */

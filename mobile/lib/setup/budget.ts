@@ -1,4 +1,4 @@
-import { useRecipes } from '@/lib/queries';
+import { useBudgetInfo } from '@/lib/queries';
 
 import { weeklyServingsOf, type SetupPlan } from './SetupPlanProvider';
 
@@ -42,21 +42,23 @@ export const budgetScale = {
   },
 };
 
-/** Media costului pe porție din rețetele cunoscute (cele cu preț calculat). */
-function averageCostPerServing(costs: (number | null)[]): number | null {
-  const known = costs.filter((c): c is number => c != null);
-  if (known.length === 0) return null;
-  return known.reduce((sum, c) => sum + c, 0) / known.length;
-}
-
 /**
- * Cât ar costa planul descris până aici: porții pe săptămână × costul mediu al unei porții.
- * null cât nu avem prețuri. Folosește aceeași cerere ca tabul Plan, deja în cache de la lansare.
+ * Bugetul pentru planul descris până aici (GET /budget, pregătit din pasul anterior):
+ * - estimate: cât costă planul obișnuit, rotunjit la 5 lei; null cât nu avem prețuri;
+ * - minimum: cel mai mic buget în care încap `minimumRecipes` rețete (cele mai ieftine), în lei întregi.
+ *
+ * Nu mai vine din lista de rețete: aceea depinde acum de buget, iar estimarea trebuie să fie a planului
+ * fără limită de buget.
  */
 export function useBudgetEstimate(plan: SetupPlan) {
-  const { data: recipes } = useRecipes();
-  const perServing = recipes ? averageCostPerServing(recipes.map((r) => r.cost_per_serving_ron)) : null;
+  const { data } = useBudgetInfo();
   const servings = weeklyServingsOf(plan);
-  const estimate = perServing == null ? null : Math.round((perServing * servings) / 5) * 5;
-  return { estimate, perServing, servings };
+  const estimated = data?.estimated_budget_ron ?? null;
+  return {
+    estimate: estimated == null ? null : Math.round(estimated / 5) * 5,
+    perServing: estimated == null || servings === 0 ? null : estimated / servings,
+    servings,
+    minimum: data?.min_budget_lei ?? null,
+    minimumRecipes: data?.recipes ?? 0,
+  };
 }

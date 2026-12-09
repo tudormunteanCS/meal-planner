@@ -79,6 +79,16 @@ export type NeededItem = {
   used_in: string[];
 };
 
+/** GET /budget: bugetul minim și cel estimat pentru cerințele planului. */
+export type BudgetInfo = {
+  recipes: number;
+  servings: number | null;
+  min_budget_ron: number | null;
+  /** Minimul rotunjit în sus la lei întregi: cel mai mic buget care se poate alege. */
+  min_budget_lei: number | null;
+  estimated_budget_ron: number | null;
+};
+
 export type ShoppingList = {
   recipes: string[];
   total_cost_ron: number;

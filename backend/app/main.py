@@ -1,7 +1,13 @@
 """API-ul pentru aplicația mobilă.
 
-    GET /recipes?store=lidl_ro        rețetele active, cu ingrediente, poză, cost și nutriție estimate
-    GET /shopping-list?store=lidl_ro  ce trebuie cumpărat din magazin pentru rețete (toate active, sau &recipes=a,b)
+    GET /recipes?store=lidl_ro&limit=7&servings=4        rețetele planului, la 4 porții fiecare: ingrediente,
+                                                         poză, cost și nutriție estimate
+    GET /shopping-list?store=lidl_ro&limit=7&servings=4  ce trebuie cumpărat din magazin pentru aceleași rețete
+                                                         (sau &recipes=a,b)
+    GET /budget?store=lidl_ro&limit=7&servings=4         bugetul minim și cel estimat pentru cerințele astea
+
+Cu &budget=300, /recipes și /shopping-list aleg doar rețete care încap împreună în 300 de lei (app/plan.py);
+dacă nicio combinație nu încape: 422 cu detail.code = "budget_too_low" și bugetul minim.
 
 Filtrele vin în query string, validate de modelele din filters.py (422 la valori greșite, 404 la un
 magazin care nu e în catalog.store_chain); SQL-ul se compune în queries.py, cu valorile ca parametri legați.
@@ -13,7 +19,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -22,10 +28,19 @@ from fastapi.staticfiles import StaticFiles
 from psycopg import Connection
 
 from .db import create_pool
-from .filters import RecipeFilters, ShoppingListFilters
+from .filters import PlanFilters, RecipeFilters, ShoppingListFilters
 from .images import STATIC_DIR
-from .queries import active_slugs_query, needs_query, options_query, recipes_query, store_query
+from .queries import (
+    active_slugs_query,
+    needs_query,
+    options_query,
+    plan_candidates_query,
+    recipes_query,
+    store_query,
+)
+from .plan import BudgetTooLow, Candidate, choose_plan, estimated_budget, minimum_budget
 from .schemas import (
+    BudgetInfo,
     NeededItem,
     Nutrition,
     ProductRef,
@@ -80,10 +95,65 @@ def health(request: Request) -> dict[str, str]:
     return {"status": "ok"}
 
 
-def _require_store(conn: Connection, filters: RecipeFilters) -> None:
+def _require_store(conn: Connection, filters: PlanFilters) -> None:
     """404 dacă lanțul cerut nu e în catalog.store_chain (formatul l-a validat deja Pydantic)."""
     if conn.execute(*store_query(filters)).fetchone() is None:
         raise HTTPException(404, f"Magazin necunoscut: {filters.store}")
+
+
+# ------------------------------------------------------------------ planul
+
+def _candidates(conn: Connection, filters: PlanFilters) -> list[Candidate]:
+    return [Candidate(r["slug"], r["cost"]) for r in conn.execute(*plan_candidates_query(filters))]
+
+
+def _plan_slugs(conn: Connection, filters: RecipeFilters) -> list[str]:
+    """Rețetele planului, aceleași pentru /recipes și /shopping-list (vezi app/plan.py).
+
+    Bugetul prea mic → 422 cu bugetul minim: cererea e corectă ca format, dar cu cerințele astea
+    (rețete × porții) nu se poate face niciun plan. `code` îi spune aplicației ce ecran să arate.
+    """
+    budget = None if filters.budget is None else Decimal(filters.budget)
+    try:
+        return choose_plan(_candidates(conn, filters), filters.limit, budget)
+    except BudgetTooLow as e:
+        portions = f" × {filters.servings} porții" if filters.servings else ""
+        raise HTTPException(
+            422,
+            {
+                "code": "budget_too_low",
+                "message": (
+                    f"Bugetul de {filters.budget} lei nu ajunge pentru {e.recipes} rețete{portions}. "
+                    f"Bugetul minim: {_ceil_lei(e.min_budget)} lei."
+                ),
+                "budget_ron": filters.budget,
+                "min_budget_ron": float(e.min_budget),
+                "recipes": e.recipes,
+                "servings": filters.servings,
+            },
+        ) from None
+
+
+def _ceil_lei(value: Decimal) -> int:
+    """Bugetul se alege în lei întregi: minimul se rotunjește în sus, ca să ajungă."""
+    return int(value.to_integral_value(rounding=ROUND_CEILING))
+
+
+@app.get("/budget", response_model=BudgetInfo)
+def budget_info(request: Request, filters: Annotated[PlanFilters, Query()]) -> BudgetInfo:
+    """Bugetul minim (cele mai ieftine rețete) și estimat (planul obișnuit) pentru cerințele date."""
+    with request.app.state.pool.connection() as conn:
+        _require_store(conn, filters)
+        candidates = _candidates(conn, filters)
+    recipes, minimum = minimum_budget(candidates, filters.limit)
+    estimate = estimated_budget(candidates, filters.limit)
+    return BudgetInfo(
+        recipes=recipes,
+        servings=filters.servings,
+        min_budget_ron=_num(minimum),
+        min_budget_lei=None if minimum is None else _ceil_lei(minimum),
+        estimated_budget_ron=_num(estimate),
+    )
 
 
 # ------------------------------------------------------------------ rețete
@@ -135,7 +205,8 @@ def _nutrition(r: dict) -> Nutrition | None:
 def list_recipes(request: Request, filters: Annotated[RecipeFilters, Query()]) -> list[Recipe]:
     with request.app.state.pool.connection() as conn:
         _require_store(conn, filters)
-        rows = conn.execute(*recipes_query(filters)).fetchall()
+        slugs = _plan_slugs(conn, filters)
+        rows = conn.execute(*recipes_query(filters, slugs)).fetchall()
 
     recipes = []
     for r in rows:
@@ -178,10 +249,11 @@ def shopping_list(
     include_pantry = filters.include_pantry
     with request.app.state.pool.connection() as conn:
         _require_store(conn, filters)
-        found = [r["slug"] for r in conn.execute(*active_slugs_query(filters.recipes))]
         if filters.recipes is None:
-            slugs = found
+            # Aceleași rețete ca GET /recipes cu aceleași filtre (store, limit, budget): rețetele din plan.
+            slugs = _plan_slugs(conn, filters)
         else:
+            found = [r["slug"] for r in conn.execute(*active_slugs_query(filters.recipes))]
             if missing := sorted(set(filters.recipes) - set(found)):
                 raise HTTPException(404, f"Rețete inexistente sau inactive: {', '.join(missing)}")
             slugs = filters.recipes

@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { formatLei, formatMinutes } from '@/lib/format';
+import { formatLei, formatMinutes, formatPortions } from '@/lib/format';
 import { colors, radius, space } from '@/lib/theme';
 import type { Recipe } from '@/lib/types';
 
@@ -14,7 +14,12 @@ type Props = {
 };
 
 export function RecipeCard({ recipe, dayLabel, onPress }: Props) {
-  const meta = [formatMinutes(recipe.total_minutes), `${formatLei(recipe.cost_per_serving_ron)} / porție`]
+  // Porțiile pot diferi de la o rețetă la alta (contorul din pagina rețetei), deci le arătăm pe card.
+  const meta = [
+    formatMinutes(recipe.total_minutes),
+    formatPortions(recipe.servings),
+    `${formatLei(recipe.cost_per_serving_ron)} / porție`,
+  ]
     .filter(Boolean)
     .join('  ·  ');
 

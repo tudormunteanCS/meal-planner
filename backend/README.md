@@ -11,8 +11,9 @@ uv run pytest
 
 | Endpoint | Ce întoarce |
 |---|---|
-| `GET /recipes?store=lidl_ro` | rețetele active: ingrediente (cu produsul median al magazinului), pași, poză, cost estimat |
-| `GET /shopping-list?store=lidl_ro` | ce se cumpără din magazin pentru toate rețetele active, grupat pe raion; `&recipes=a,b` (sau `&recipes=a&recipes=b`) pentru o selecție, `&include_pantry=true` ca să cumpere și sare/ulei/condimente |
+| `GET /recipes?store=lidl_ro&limit=7&servings=4` | rețetele planului, la `servings` porții fiecare: ingrediente (cu produsul median al magazinului), pași, poză, cost estimat |
+| `GET /shopping-list?store=lidl_ro&limit=7&servings=4` | ce se cumpără din magazin pentru aceleași rețete ca `/recipes`, grupat pe raion; `&recipes=a,b` (sau `&recipes=a&recipes=b`) pentru o selecție în loc de `limit`, `&include_pantry=true` ca să cumpere și sare/ulei/condimente |
+| `GET /budget?store=lidl_ro&limit=7&servings=4` | bugetul minim (cele mai ieftine `limit` rețete la `servings` porții, și rotunjit în sus la lei) și bugetul estimat (planul obișnuit) |
 | `GET /health` | verifică conexiunea la baza de date |
 
 ### Filtre
@@ -20,6 +21,26 @@ uv run pytest
 `store` (obligatoriu) e codul lanțului din `catalog.store_chain` (acum doar `lidl_ro`). Produsele și costurile
 vin doar din magazinul acela: view-urile `planner.ingredient_detail` / `planner.recipe_detail` au un rând per
 lanț (`sql/006_store_filter.sql`), deci orice query pe ele filtrează pe `chain`.
+
+`limit` (opțional, 1–14) e câte rețete are planul, ales la pasul „Săptămâna” din aplicație: primele `limit`
+rețete active, ordonate după `id` (`LIMIT %(limit)s`, parametru legat; lipsă = toate). `/recipes` și
+`/shopping-list` aleg prin aceeași funcție (`_plan_where` + `_PLAN_ORDER` în `app/queries.py`), deci lista de
+cumpărături are exact rețetele din Plan. Doar cifre (`3`, nu `3.0`, `+3` sau `03`); `limit` împreună cu
+`recipes` → `422` (ar fi ambiguu).
+
+`servings` (opțional, 1–100) e câte porții are fiecare rețetă: persoane × mese dintr-o rețetă, alese la pasul
+„Porții”. Cantitățile, costul ingredientelor și al rețetei, și cantitățile din lista de cumpărături se înmulțesc
+cu `servings / recipe.servings` (`_SCALE` în `app/queries.py`, parametru legat; lipsă = factorul 1). Costul și
+nutriția pe porție rămân la fel; `display_text` („2 linguri”) devine `null` la alt număr de porții, fiindcă e
+scris pentru cantitatea din bază. Aceeași validare strictă ca la `limit` (doar cifre).
+
+`budget` (opțional, lei întregi, 1–20.000) e bugetul săptămânal: rețetele planului, la `servings` porții, costă
+împreună cel mult atât (costul estimat al rețetelor; lista de cumpărături poate costa mai mult, cumpără pachete
+întregi). Alegerea e în `app/plan.py` (funcții pure, testate și contra forței brute): rețetele se iau în ordinea
+planului și se sare doar peste cele care n-ar mai lăsa loc pentru restul, deci planul are `limit` rețete ori de
+câte ori cele mai ieftine `limit` încap. Altfel răspunsul e `422` cu
+`detail = {"code": "budget_too_low", "message", "budget_ron", "min_budget_ron", "recipes", "servings"}`.
+`budget` împreună cu `recipes` → `422`; `/budget` nu primește `budget`.
 
 - **Validare** (`app/filters.py`, Pydantic): format greșit, parametru lipsă sau necunoscut → `422` cu câmpul
   vinovat, înainte de orice query. Magazin valid dar inexistent → `404`; rețete inexistente → `404`.

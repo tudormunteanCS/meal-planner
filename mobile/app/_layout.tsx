@@ -32,8 +32,9 @@ export default function RootLayout() {
       <QueryClientProvider client={queryClient}>
         <SetupPlanProvider>
           <RootNavigator />
+          {/* În provider: cererea de rețete depinde de magazinul ales (lib/queries.ts). */}
+          <LaunchScreen />
         </SetupPlanProvider>
-        <LaunchScreen />
         <StatusBar style="auto" />
       </QueryClientProvider>
     </GestureHandlerRootView>

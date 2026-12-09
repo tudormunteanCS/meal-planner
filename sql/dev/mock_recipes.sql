@@ -1041,7 +1041,8 @@ BEGIN
   -- fiecare ingredient folosit trebuie să aibă un produs cu preț convertibil în unitatea lui
   SELECT string_agg(d.slug, ', ') INTO bad
   FROM planner.ingredient_detail d
-  WHERE d.slug IN (SELECT slug FROM mock_ingredient) AND d.price_per_default_unit IS NULL;
+  WHERE d.chain = 'lidl_ro'  -- view-ul are un rând per lanț (sql/006_store_filter.sql)
+    AND d.slug IN (SELECT slug FROM mock_ingredient) AND d.price_per_default_unit IS NULL;
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'Ingrediente fără preț în catalog: %', bad;
   END IF;
@@ -1064,5 +1065,5 @@ SELECT name_ro                         AS reteta,
        cost_complete,
        kcal_per_serving                AS kcal_portie
 FROM planner.recipe_detail
-WHERE 'mock' = ANY (tags)
+WHERE chain = 'lidl_ro' AND 'mock' = ANY (tags)
 ORDER BY id;

@@ -6,6 +6,8 @@
  * changing .env.
  */
 
+import * as z from 'zod';
+
 const rawBaseUrl = process.env.EXPO_PUBLIC_API_URL;
 
 if (!rawBaseUrl) {
@@ -49,6 +51,20 @@ function buildUrl(path: string, query?: RequestOptions['query']): string {
   return qs ? `${url}?${qs}` : url;
 }
 
+/** Corpul unui 422 de la FastAPI: câte o intrare pentru fiecare parametru invalid. */
+const validationDetailSchema = z.array(
+  z.object({ loc: z.array(z.union([z.string(), z.number()])), msg: z.string() }),
+);
+
+/** `detail` ca text: mesajul direct (404) sau „store: String should match…” pentru un 422. */
+function detailMessage(detail: unknown): string | undefined {
+  if (typeof detail === 'string') return detail;
+  const parsed = validationDetailSchema.safeParse(detail);
+  if (!parsed.success) return undefined;
+  // loc = ['query', 'store']: primul element e doar sursa.
+  return parsed.data.map((e) => `${e.loc.slice(1).join('.')}: ${e.msg}`).join('\n');
+}
+
 export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { body, query, headers, ...init } = options;
 
@@ -78,11 +94,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
       data && typeof data === 'object' && 'detail' in data
         ? (data as { detail: unknown }).detail
         : undefined;
-    throw new ApiError(
-      response.status,
-      data,
-      typeof detail === 'string' ? detail : undefined,
-    );
+    throw new ApiError(response.status, data, detailMessage(detail));
   }
 
   return data as T;

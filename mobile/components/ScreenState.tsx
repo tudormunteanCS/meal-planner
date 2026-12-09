@@ -1,13 +1,14 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import { ApiError } from '@/lib/api';
+import { InvalidFiltersError } from '@/lib/filters';
 import { colors, radius, space } from '@/lib/theme';
 
 import { PressableScale } from './PressableScale';
 
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const detail =
-    error instanceof ApiError
+    error instanceof ApiError || error instanceof InvalidFiltersError
       ? error.message
       : 'Nu ne-am putut conecta la server. Verifică EXPO_PUBLIC_API_URL și că backend-ul rulează.';
 

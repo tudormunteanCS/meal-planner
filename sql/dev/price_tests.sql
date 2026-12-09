@@ -87,6 +87,6 @@ CROSS JOIN LATERAL jsonb_array_elements(r.ingredients) e
 CROSS JOIN LATERAL (SELECT (e->'ingredient'->>'id')::int AS ingredient_id,
                            (e->>'quantity_default_unit')::numeric AS qty) q
 JOIN pret p USING (ingredient_id)
-WHERE r.is_active AND NOT (e->>'is_optional')::boolean
+WHERE r.chain = 'lidl_ro' AND r.is_active AND NOT (e->>'is_optional')::boolean
 GROUP BY r.slug, r.servings
 ORDER BY r.slug;

@@ -1,7 +1,10 @@
 """API-ul pentru aplicația mobilă.
 
-    GET /recipes        rețetele active, cu ingrediente, poză, cost și nutriție estimate
-    GET /shopping-list  ce trebuie cumpărat de la Lidl pentru rețete (toate active, sau ?recipes=a,b)
+    GET /recipes?store=lidl_ro        rețetele active, cu ingrediente, poză, cost și nutriție estimate
+    GET /shopping-list?store=lidl_ro  ce trebuie cumpărat din magazin pentru rețete (toate active, sau &recipes=a,b)
+
+Filtrele vin în query string, validate de modelele din filters.py (422 la valori greșite, 404 la un
+magazin care nu e în catalog.store_chain); SQL-ul se compune în queries.py, cu valorile ca parametri legați.
 
 Rulare (din backend/):  uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 """
@@ -16,9 +19,12 @@ from typing import Annotated
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from psycopg import Connection
 
 from .db import create_pool
+from .filters import RecipeFilters, ShoppingListFilters
 from .images import STATIC_DIR
+from .queries import active_slugs_query, needs_query, options_query, recipes_query, store_query
 from .schemas import (
     NeededItem,
     Nutrition,
@@ -74,17 +80,13 @@ def health(request: Request) -> dict[str, str]:
     return {"status": "ok"}
 
 
-# ------------------------------------------------------------------ rețete
+def _require_store(conn: Connection, filters: RecipeFilters) -> None:
+    """404 dacă lanțul cerut nu e în catalog.store_chain (formatul l-a validat deja Pydantic)."""
+    if conn.execute(*store_query(filters)).fetchone() is None:
+        raise HTTPException(404, f"Magazin necunoscut: {filters.store}")
 
-RECIPES_SQL = """
-SELECT id, slug, name_ro, description, servings, prep_minutes, cook_minutes, steps, tags,
-       ingredients, estimated_cost_ron, estimated_cost_per_serving_ron, cost_complete,
-       kcal_per_serving, protein_g_per_serving, fat_g_per_serving, carbs_g_per_serving,
-       fiber_g_per_serving, nutrition_complete, nutrition_source, image_path, image_sha256
-FROM planner.recipe_detail
-WHERE is_active
-ORDER BY id
-"""
+
+# ------------------------------------------------------------------ rețete
 
 
 def _recipe_ingredient(line: dict) -> RecipeIngredient:
@@ -130,9 +132,10 @@ def _nutrition(r: dict) -> Nutrition | None:
 
 
 @app.get("/recipes", response_model=list[Recipe])
-def list_recipes(request: Request) -> list[Recipe]:
+def list_recipes(request: Request, filters: Annotated[RecipeFilters, Query()]) -> list[Recipe]:
     with request.app.state.pool.connection() as conn:
-        rows = conn.execute(RECIPES_SQL).fetchall()
+        _require_store(conn, filters)
+        rows = conn.execute(*recipes_query(filters)).fetchall()
 
     recipes = []
     for r in rows:
@@ -162,41 +165,6 @@ def list_recipes(request: Request) -> list[Recipe]:
 
 # ------------------------------------------------------- lista de cumpărături
 
-# Cantitățile obligatorii din rețete, însumate pe ingredient, în default_unit-ul lui.
-# quantity_default_unit e NULL când unitatea rețetei nu se poate converti (lipsește grams_per_piece etc.).
-NEEDS_SQL = """
-SELECT (e->'ingredient'->>'id')::int                  AS ingredient_id,
-       e->'ingredient'->>'slug'                       AS slug,
-       e->'ingredient'->>'name_ro'                    AS name,
-       e->'ingredient'->>'default_unit'               AS default_unit,
-       (e->'ingredient'->>'grams_per_piece')::numeric AS grams_per_piece,
-       (e->'ingredient'->>'grams_per_ml')::numeric    AS grams_per_ml,
-       (e->'ingredient'->>'is_pantry')::boolean       AS is_pantry,
-       sum((e->>'quantity_default_unit')::numeric)    AS needed,
-       bool_or(e->>'quantity_default_unit' IS NULL)   AS unconvertible,
-       array_agg(DISTINCT r.slug ORDER BY r.slug)     AS used_in
-FROM planner.recipe_detail r
-CROSS JOIN LATERAL jsonb_array_elements(r.ingredients) e
-WHERE r.is_active
-  AND r.slug = ANY (%(slugs)s)
-  AND NOT (e->>'is_optional')::boolean
-GROUP BY 1, 2, 3, 4, 5, 6, 7
-ORDER BY name
-"""
-
-# Toate produsele confirmate pentru ingredientele de mai sus (nu doar cel mai ieftin pe kg:
-# pentru 200 ml de ulei, sticla de 1 l e mai ieftină decât bidonul de 5 l).
-OPTIONS_SQL = """
-SELECT pi.ingredient_id, pf.id AS product_id, pf.name_raw AS name, pf.size_raw, pf.category,
-       pf.price_ron, pf.pack_qty, pf.pack_unit::text AS pack_unit, p.sold_by_weight,
-       pf.price_per_unit, pf.per_unit
-FROM planner.product_ingredient pi
-JOIN catalog.product_food pf ON pf.id = pi.product_id
-JOIN catalog.product p       ON p.id = pi.product_id
-WHERE pi.confirmed AND pi.ingredient_id = ANY (%(ids)s)
-"""
-
-
 def _round_qty(value: Decimal | None, unit: str) -> float | None:
     if value is None:
         return None
@@ -205,36 +173,22 @@ def _round_qty(value: Decimal | None, unit: str) -> float | None:
 
 @app.get("/shopping-list", response_model=ShoppingList)
 def shopping_list(
-    request: Request,
-    recipes: Annotated[
-        str | None,
-        Query(description="Slug-uri separate prin virgulă; implicit toate rețetele active"),
-    ] = None,
-    include_pantry: Annotated[
-        bool, Query(description="Cumpără și ingredientele de cămară (sare, ulei...)")
-    ] = False,
+    request: Request, filters: Annotated[ShoppingListFilters, Query()]
 ) -> ShoppingList:
-    pool = request.app.state.pool
-    with pool.connection() as conn:
-        if recipes:
-            slugs = sorted({s.strip() for s in recipes.split(",") if s.strip()})
-            found = {
-                r["slug"]
-                for r in conn.execute(
-                    "SELECT slug FROM planner.recipe WHERE is_active AND slug = ANY (%s)", (slugs,)
-                )
-            }
-            if missing := [s for s in slugs if s not in found]:
-                raise HTTPException(404, f"Rețete inexistente sau inactive: {', '.join(missing)}")
+    include_pantry = filters.include_pantry
+    with request.app.state.pool.connection() as conn:
+        _require_store(conn, filters)
+        found = [r["slug"] for r in conn.execute(*active_slugs_query(filters.recipes))]
+        if filters.recipes is None:
+            slugs = found
         else:
-            slugs = [
-                r["slug"]
-                for r in conn.execute("SELECT slug FROM planner.recipe WHERE is_active ORDER BY id")
-            ]
+            if missing := sorted(set(filters.recipes) - set(found)):
+                raise HTTPException(404, f"Rețete inexistente sau inactive: {', '.join(missing)}")
+            slugs = filters.recipes
 
-        needs = conn.execute(NEEDS_SQL, {"slugs": slugs}).fetchall()
+        needs = conn.execute(*needs_query(filters, slugs)).fetchall()
         options_rows = conn.execute(
-            OPTIONS_SQL, {"ids": [n["ingredient_id"] for n in needs]}
+            *options_query(filters, [n["ingredient_id"] for n in needs])
         ).fetchall()
 
     options: dict[int, list[ProductOption]] = defaultdict(list)

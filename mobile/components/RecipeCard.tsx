@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { formatLei, formatMinutes } from '@/lib/format';
+import { formatLei, formatMinutes, formatPortions } from '@/lib/format';
 import { colors, radius, space } from '@/lib/theme';
 import type { Recipe } from '@/lib/types';
 
@@ -9,12 +9,17 @@ import { PressableScale } from './PressableScale';
 
 type Props = {
   recipe: Recipe;
-  dayLabel: string;
+  dayLabel?: string;
   onPress: () => void;
 };
 
 export function RecipeCard({ recipe, dayLabel, onPress }: Props) {
-  const meta = [formatMinutes(recipe.total_minutes), `${formatLei(recipe.cost_per_serving_ron)} / porție`]
+  // Porțiile pot diferi de la o rețetă la alta (contorul din pagina rețetei), deci le arătăm pe card.
+  const meta = [
+    formatMinutes(recipe.total_minutes),
+    formatPortions(recipe.servings),
+    `${formatLei(recipe.cost_per_serving_ron)} / porție`,
+  ]
     .filter(Boolean)
     .join('  ·  ');
 
@@ -22,7 +27,7 @@ export function RecipeCard({ recipe, dayLabel, onPress }: Props) {
     <PressableScale
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${dayLabel}: ${recipe.name}, ${meta}`}
+      accessibilityLabel={[dayLabel, `${recipe.name}, ${meta}`].filter(Boolean).join(': ')}
       accessibilityHint="Deschide rețeta"
     >
       <Image
@@ -34,7 +39,7 @@ export function RecipeCard({ recipe, dayLabel, onPress }: Props) {
         accessible={false}
       />
       <View style={styles.text}>
-        <Text style={styles.day}>{dayLabel}</Text>
+        {dayLabel ? <Text style={styles.day}>{dayLabel}</Text> : null}
         <Text style={styles.name} numberOfLines={2}>
           {recipe.name}
         </Text>

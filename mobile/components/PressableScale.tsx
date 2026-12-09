@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Animated, Pressable, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 
 import { duration, easing } from '@/lib/theme';
@@ -17,7 +17,7 @@ type Props = Omit<PressableProps, 'style' | 'children'> & {
  */
 export function PressableScale({ children, style, scaleTo = 0.97, onPressIn, onPressOut, ...rest }: Props) {
   const reducedMotion = useReducedMotion();
-  const pressed = useRef(new Animated.Value(0)).current;
+  const [pressed] = useState(() => new Animated.Value(0));
 
   const animateTo = (toValue: number, ms: number) =>
     Animated.timing(pressed, { toValue, duration: ms, easing: easing.out, useNativeDriver: true }).start();

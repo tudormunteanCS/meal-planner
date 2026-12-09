@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Animated, type StyleProp, type ViewStyle } from 'react-native';
 
 import { duration, easing } from '@/lib/theme';
@@ -23,7 +23,7 @@ type Props = {
  */
 export function FadeIn({ children, index = 0, style }: Props) {
   const reducedMotion = useReducedMotion();
-  const progress = useRef(new Animated.Value(0)).current;
+  const [progress] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     const anim = Animated.timing(progress, {

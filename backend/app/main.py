@@ -1,7 +1,16 @@
 """API-ul pentru aplicația mobilă.
 
-    GET /recipes        rețetele active, cu ingrediente, poză și cost estimat
-    GET /shopping-list  ce trebuie cumpărat de la Lidl pentru rețete (toate active, sau ?recipes=a,b)
+    GET /recipes?store=lidl_ro&limit=7&servings=4        rețetele planului, la 4 porții fiecare: ingrediente,
+                                                         poză, cost și nutriție estimate
+    GET /shopping-list?store=lidl_ro&limit=7&servings=4  ce trebuie cumpărat din magazin pentru aceleași rețete
+                                                         (sau &recipes=a,b)
+    GET /budget?store=lidl_ro&limit=7&servings=4         bugetul minim și cel estimat pentru cerințele astea
+
+Cu &budget=300, /recipes și /shopping-list aleg doar rețete care încap împreună în 300 de lei (app/plan.py);
+dacă nicio combinație nu încape: 422 cu detail.code = "budget_too_low" și bugetul minim.
+
+Filtrele vin în query string, validate de modelele din filters.py (422 la valori greșite, 404 la un
+magazin care nu e în catalog.store_chain); SQL-ul se compune în queries.py, cu valorile ca parametri legați.
 
 Rulare (din backend/):  uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 """
@@ -10,17 +19,30 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from decimal import Decimal
-from pathlib import Path
+from decimal import ROUND_CEILING, Decimal
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from psycopg import Connection
 
 from .db import create_pool
+from .filters import PlanFilters, RecipeFilters, ShoppingListFilters
+from .images import STATIC_DIR
+from .queries import (
+    active_slugs_query,
+    needs_query,
+    options_query,
+    plan_candidates_query,
+    recipes_query,
+    store_query,
+)
+from .plan import BudgetTooLow, Candidate, choose_plan, estimated_budget, minimum_budget
 from .schemas import (
+    BudgetInfo,
     NeededItem,
+    Nutrition,
     ProductRef,
     Recipe,
     RecipeIngredient,
@@ -28,9 +50,8 @@ from .schemas import (
     ShoppingItem,
     ShoppingList,
 )
-from .units import IngredientUnits, ProductOption, cheapest_purchase
+from .units import IngredientUnits, ProductOption, median_purchase
 
-STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 HIDDEN_TAGS = {"mock"}  # etichete interne, nu se trimit aplicației
 
 
@@ -57,10 +78,14 @@ def _num(value) -> float | None:
     return None if value is None else float(value)
 
 
-def _image_url(request: Request, slug: str) -> str | None:
-    if (STATIC_DIR / "recipes" / f"{slug}.jpg").is_file():
-        return str(request.url_for("static", path=f"recipes/{slug}.jpg"))
-    return None
+def _image_url(request: Request, path: str, sha256: str) -> str:
+    """URL-ul pozei din planner.image (path relativ la static/).
+
+    ?v=<începutul hash-ului>: aplicația (expo-image) ține pozele în cache după URL, așa că o poză
+    înlocuită ar rămâne veche până la reinstalare fără un URL nou. Hash-ul se schimbă doar odată cu
+    conținutul (nu la o simplă copiere a fișierului, ca data modificării).
+    """
+    return f"{request.url_for('static', path=path)}?v={sha256[:12]}"
 
 
 @app.get("/health")
@@ -70,15 +95,68 @@ def health(request: Request) -> dict[str, str]:
     return {"status": "ok"}
 
 
-# ------------------------------------------------------------------ rețete
+def _require_store(conn: Connection, filters: PlanFilters) -> None:
+    """404 dacă lanțul cerut nu e în catalog.store_chain (formatul l-a validat deja Pydantic)."""
+    if conn.execute(*store_query(filters)).fetchone() is None:
+        raise HTTPException(404, f"Magazin necunoscut: {filters.store}")
 
-RECIPES_SQL = """
-SELECT id, slug, name_ro, description, servings, prep_minutes, cook_minutes, steps, tags,
-       ingredients, estimated_cost_ron, estimated_cost_per_serving_ron, cost_complete
-FROM planner.recipe_detail
-WHERE is_active
-ORDER BY id
-"""
+
+# ------------------------------------------------------------------ planul
+
+def _candidates(conn: Connection, filters: PlanFilters) -> list[Candidate]:
+    return [Candidate(r["slug"], r["cost"]) for r in conn.execute(*plan_candidates_query(filters))]
+
+
+def _plan_slugs(conn: Connection, filters: RecipeFilters) -> list[str]:
+    """Rețetele planului, aceleași pentru /recipes și /shopping-list (vezi app/plan.py).
+
+    Bugetul prea mic → 422 cu bugetul minim: cererea e corectă ca format, dar cu cerințele astea
+    (rețete × porții) nu se poate face niciun plan. `code` îi spune aplicației ce ecran să arate.
+    """
+    budget = None if filters.budget is None else Decimal(filters.budget)
+    try:
+        return choose_plan(_candidates(conn, filters), filters.limit, budget)
+    except BudgetTooLow as e:
+        portions = f" × {filters.servings} porții" if filters.servings else ""
+        raise HTTPException(
+            422,
+            {
+                "code": "budget_too_low",
+                "message": (
+                    f"Bugetul de {filters.budget} lei nu ajunge pentru {e.recipes} rețete{portions}. "
+                    f"Bugetul minim: {_ceil_lei(e.min_budget)} lei."
+                ),
+                "budget_ron": filters.budget,
+                "min_budget_ron": float(e.min_budget),
+                "recipes": e.recipes,
+                "servings": filters.servings,
+            },
+        ) from None
+
+
+def _ceil_lei(value: Decimal) -> int:
+    """Bugetul se alege în lei întregi: minimul se rotunjește în sus, ca să ajungă."""
+    return int(value.to_integral_value(rounding=ROUND_CEILING))
+
+
+@app.get("/budget", response_model=BudgetInfo)
+def budget_info(request: Request, filters: Annotated[PlanFilters, Query()]) -> BudgetInfo:
+    """Bugetul minim (cele mai ieftine rețete) și estimat (planul obișnuit) pentru cerințele date."""
+    with request.app.state.pool.connection() as conn:
+        _require_store(conn, filters)
+        candidates = _candidates(conn, filters)
+    recipes, minimum = minimum_budget(candidates, filters.limit)
+    estimate = estimated_budget(candidates, filters.limit)
+    return BudgetInfo(
+        recipes=recipes,
+        servings=filters.servings,
+        min_budget_ron=_num(minimum),
+        min_budget_lei=None if minimum is None else _ceil_lei(minimum),
+        estimated_budget_ron=_num(estimate),
+    )
+
+
+# ------------------------------------------------------------------ rețete
 
 
 def _recipe_ingredient(line: dict) -> RecipeIngredient:
@@ -108,10 +186,27 @@ def _recipe_ingredient(line: dict) -> RecipeIngredient:
     )
 
 
+def _nutrition(r: dict) -> Nutrition | None:
+    keys = ("kcal_per_serving", "protein_g_per_serving", "fat_g_per_serving", "carbs_g_per_serving")
+    if any(r[k] is None for k in keys):
+        return None
+    return Nutrition(
+        kcal=float(r["kcal_per_serving"]),
+        protein_g=float(r["protein_g_per_serving"]),
+        fat_g=float(r["fat_g_per_serving"]),
+        carbs_g=float(r["carbs_g_per_serving"]),
+        fiber_g=_num(r["fiber_g_per_serving"]),
+        complete=r["nutrition_complete"],
+        source=r["nutrition_source"] or "estimat",
+    )
+
+
 @app.get("/recipes", response_model=list[Recipe])
-def list_recipes(request: Request) -> list[Recipe]:
+def list_recipes(request: Request, filters: Annotated[RecipeFilters, Query()]) -> list[Recipe]:
     with request.app.state.pool.connection() as conn:
-        rows = conn.execute(RECIPES_SQL).fetchall()
+        _require_store(conn, filters)
+        slugs = _plan_slugs(conn, filters)
+        rows = conn.execute(*recipes_query(filters, slugs)).fetchall()
 
     recipes = []
     for r in rows:
@@ -128,10 +223,11 @@ def list_recipes(request: Request) -> list[Recipe]:
                 total_minutes=None if prep is None and cook is None else (prep or 0) + (cook or 0),
                 tags=[t for t in r["tags"] if t not in HIDDEN_TAGS],
                 steps=r["steps"],
-                image_url=_image_url(request, r["slug"]),
+                image_url=_image_url(request, r["image_path"], r["image_sha256"]),
                 estimated_cost_ron=_num(r["estimated_cost_ron"]),
                 cost_per_serving_ron=_num(r["estimated_cost_per_serving_ron"]),
                 cost_complete=r["cost_complete"],
+                nutrition=_nutrition(r),
                 ingredients=[_recipe_ingredient(line) for line in r["ingredients"]],
             )
         )
@@ -139,41 +235,6 @@ def list_recipes(request: Request) -> list[Recipe]:
 
 
 # ------------------------------------------------------- lista de cumpărături
-
-# Cantitățile obligatorii din rețete, însumate pe ingredient, în default_unit-ul lui.
-# quantity_default_unit e NULL când unitatea rețetei nu se poate converti (lipsește grams_per_piece etc.).
-NEEDS_SQL = """
-SELECT (e->'ingredient'->>'id')::int                  AS ingredient_id,
-       e->'ingredient'->>'slug'                       AS slug,
-       e->'ingredient'->>'name_ro'                    AS name,
-       e->'ingredient'->>'default_unit'               AS default_unit,
-       (e->'ingredient'->>'grams_per_piece')::numeric AS grams_per_piece,
-       (e->'ingredient'->>'grams_per_ml')::numeric    AS grams_per_ml,
-       (e->'ingredient'->>'is_pantry')::boolean       AS is_pantry,
-       sum((e->>'quantity_default_unit')::numeric)    AS needed,
-       bool_or(e->>'quantity_default_unit' IS NULL)   AS unconvertible,
-       array_agg(DISTINCT r.slug ORDER BY r.slug)     AS used_in
-FROM planner.recipe_detail r
-CROSS JOIN LATERAL jsonb_array_elements(r.ingredients) e
-WHERE r.is_active
-  AND r.slug = ANY (%(slugs)s)
-  AND NOT (e->>'is_optional')::boolean
-GROUP BY 1, 2, 3, 4, 5, 6, 7
-ORDER BY name
-"""
-
-# Toate produsele confirmate pentru ingredientele de mai sus (nu doar cel mai ieftin pe kg:
-# pentru 200 ml de ulei, sticla de 1 l e mai ieftină decât bidonul de 5 l).
-OPTIONS_SQL = """
-SELECT pi.ingredient_id, pf.id AS product_id, pf.name_raw AS name, pf.size_raw, pf.category,
-       pf.price_ron, pf.pack_qty, pf.pack_unit::text AS pack_unit, p.sold_by_weight,
-       pf.price_per_unit, pf.per_unit
-FROM planner.product_ingredient pi
-JOIN catalog.product_food pf ON pf.id = pi.product_id
-JOIN catalog.product p       ON p.id = pi.product_id
-WHERE pi.confirmed AND pi.ingredient_id = ANY (%(ids)s)
-"""
-
 
 def _round_qty(value: Decimal | None, unit: str) -> float | None:
     if value is None:
@@ -183,36 +244,23 @@ def _round_qty(value: Decimal | None, unit: str) -> float | None:
 
 @app.get("/shopping-list", response_model=ShoppingList)
 def shopping_list(
-    request: Request,
-    recipes: Annotated[
-        str | None,
-        Query(description="Slug-uri separate prin virgulă; implicit toate rețetele active"),
-    ] = None,
-    include_pantry: Annotated[
-        bool, Query(description="Cumpără și ingredientele de cămară (sare, ulei...)")
-    ] = False,
+    request: Request, filters: Annotated[ShoppingListFilters, Query()]
 ) -> ShoppingList:
-    pool = request.app.state.pool
-    with pool.connection() as conn:
-        if recipes:
-            slugs = sorted({s.strip() for s in recipes.split(",") if s.strip()})
-            found = {
-                r["slug"]
-                for r in conn.execute(
-                    "SELECT slug FROM planner.recipe WHERE is_active AND slug = ANY (%s)", (slugs,)
-                )
-            }
-            if missing := [s for s in slugs if s not in found]:
-                raise HTTPException(404, f"Rețete inexistente sau inactive: {', '.join(missing)}")
+    include_pantry = filters.include_pantry
+    with request.app.state.pool.connection() as conn:
+        _require_store(conn, filters)
+        if filters.recipes is None:
+            # Aceleași rețete ca GET /recipes cu aceleași filtre (store, limit, budget): rețetele din plan.
+            slugs = _plan_slugs(conn, filters)
         else:
-            slugs = [
-                r["slug"]
-                for r in conn.execute("SELECT slug FROM planner.recipe WHERE is_active ORDER BY id")
-            ]
+            found = [r["slug"] for r in conn.execute(*active_slugs_query(filters.recipes))]
+            if missing := sorted(set(filters.recipes) - set(found)):
+                raise HTTPException(404, f"Rețete inexistente sau inactive: {', '.join(missing)}")
+            slugs = filters.recipes
 
-        needs = conn.execute(NEEDS_SQL, {"slugs": slugs}).fetchall()
+        needs = conn.execute(*needs_query(filters, slugs)).fetchall()
         options_rows = conn.execute(
-            OPTIONS_SQL, {"ids": [n["ingredient_id"] for n in needs]}
+            *options_query(filters, [n["ingredient_id"] for n in needs])
         ).fetchall()
 
     options: dict[int, list[ProductOption]] = defaultdict(list)
@@ -254,7 +302,7 @@ def shopping_list(
             continue
 
         ing = IngredientUnits(unit, n["grams_per_piece"], n["grams_per_ml"])
-        purchase = cheapest_purchase(n["needed"], ing, options[n["ingredient_id"]])
+        purchase = median_purchase(n["needed"], ing, options[n["ingredient_id"]])
         if purchase is None:
             unavailable.append(needed_item)
             continue

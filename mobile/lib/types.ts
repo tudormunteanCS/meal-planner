@@ -25,6 +25,18 @@ export type RecipeIngredient = {
   product: ProductRef | null;
 };
 
+/** Valori estimate per porție, din ingredientele rețetei. */
+export type Nutrition = {
+  kcal: number;
+  protein_g: number;
+  fat_g: number;
+  carbs_g: number;
+  fiber_g: number | null;
+  /** false: un ingredient obligatoriu nu are valori nutriționale, totalul e subestimat. */
+  complete: boolean;
+  source: 'estimat' | 'manual';
+};
+
 export type Recipe = {
   id: number;
   slug: string;
@@ -36,10 +48,12 @@ export type Recipe = {
   total_minutes: number | null;
   tags: string[];
   steps: string[];
-  image_url: string | null;
+  /** Fiecare rețetă are poză (planner.image în bază, fișierul pe server). */
+  image_url: string;
   estimated_cost_ron: number | null;
   cost_per_serving_ron: number | null;
   cost_complete: boolean;
+  nutrition: Nutrition | null;
   ingredients: RecipeIngredient[];
 };
 
@@ -63,6 +77,16 @@ export type NeededItem = {
   needed_quantity: number | null;
   unit: Unit;
   used_in: string[];
+};
+
+/** GET /budget: bugetul minim și cel estimat pentru cerințele planului. */
+export type BudgetInfo = {
+  recipes: number;
+  servings: number | null;
+  min_budget_ron: number | null;
+  /** Minimul rotunjit în sus la lei întregi: cel mai mic buget care se poate alege. */
+  min_budget_lei: number | null;
+  estimated_budget_ron: number | null;
 };
 
 export type ShoppingList = {

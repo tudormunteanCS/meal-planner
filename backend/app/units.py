@@ -101,11 +101,26 @@ def plan_purchase(needed: Decimal, ing: IngredientUnits, p: ProductOption) -> Pu
     return Purchase(p, packs, pack_amount * packs, p.price_ron * packs)
 
 
-def cheapest_purchase(
+def _unit_price(pl: Purchase) -> Decimal:
+    """Prețul pe unitatea ingredientului (RON / g, ml sau buc) al produsului din plan."""
+    return pl.cost_ron / pl.buy_quantity
+
+
+def median_purchase(
     needed: Decimal, ing: IngredientUnits, options: list[ProductOption]
 ) -> Purchase | None:
-    """Varianta cea mai ieftină pentru cantitatea necesară; la egalitate, cea cu mai puțin rest."""
+    """Produs de gamă medie, cumpărat fără risipă.
+
+    1. Gama: se elimină produsele mai ieftine pe kg / l / buc decât mediana (nimeni nu cumpără mereu
+       cele mai ieftine paste). La număr par de produse, mediana e cel de deasupra mijlocului, la fel
+       ca în planner.ingredient_detail: din 2 produse rămâne cel mai scump.
+    2. Pachetul: dintre produsele rămase, varianta cea mai ieftină pentru cantitatea necesară; la
+       egalitate, cea cu mai puțin rest. Așa, pentru 200 ml de ulei se ia sticla de 1 l, nu bidonul de 5 l.
+    """
     plans = [pl for p in options if (pl := plan_purchase(needed, ing, p)) is not None]
     if not plans:
         return None
-    return min(plans, key=lambda pl: (pl.cost_ron, pl.buy_quantity))
+    unit_prices = sorted(_unit_price(pl) for pl in plans)
+    median = unit_prices[len(unit_prices) // 2]
+    in_range = [pl for pl in plans if _unit_price(pl) >= median]
+    return min(in_range, key=lambda pl: (pl.cost_ron, pl.buy_quantity))

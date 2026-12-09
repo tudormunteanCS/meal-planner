@@ -54,10 +54,14 @@ CREATE INDEX recipe_ingredient_ingredient ON planner.recipe_ingredient (ingredie
 
 -- ------------------------------------------------------------------- views
 
--- Ingredientul cu tot ce trebuie despre produs: nutriție, produsul cel mai ieftin dintre
--- potrivirile confirmate (activ, alimentar, cu preț curent) și prețul pe unitatea ingredientului.
+-- Ingredientul cu tot ce trebuie despre produs: nutriție, produsul median (după prețul pe unitatea
+-- ingredientului) dintre potrivirile confirmate (activ, alimentar, cu preț curent) și prețul lui.
+-- Mediana, nu minimul: nimeni nu cumpără mereu cele mai ieftine paste / cel mai ieftin orez.
+-- La număr par de produse se ia cel de deasupra mijlocului (din 2 produse, cel mai scump),
+-- ca prețul să fie un produs real din raft, nu o medie.
 -- Câmpurile de produs sunt NULL până când ingredientul are cel puțin o potrivire confirmată.
-CREATE VIEW planner.ingredient_detail AS
+-- Pe o bază existentă se poate reaplica doar acest view (coloanele nu s-au schimbat).
+CREATE OR REPLACE VIEW planner.ingredient_detail AS
 SELECT i.id,
        i.slug,
        i.name_ro,
@@ -89,7 +93,12 @@ SELECT i.id,
 FROM planner.ingredient i
 LEFT JOIN planner.ingredient_nutrition n ON n.ingredient_id = i.id
 LEFT JOIN LATERAL (
-  SELECT c.*, count(*) OVER () AS matched_products
+  SELECT ranked.*
+  FROM (
+  SELECT c.*,
+         count(*) OVER ()                       AS matched_products,
+         count(c.price_per_default_unit) OVER () AS priced_products,  -- doar cele cu preț convertibil
+         row_number() OVER (ORDER BY c.price_per_default_unit NULLS LAST, c.price_ron) AS price_rank
   FROM (
     SELECT pf.id AS product_id,
            pf.name_raw AS product_name,
@@ -119,8 +128,9 @@ LEFT JOIN LATERAL (
     WHERE pi.ingredient_id = i.id
       AND pi.confirmed
   ) c
-  ORDER BY c.price_per_default_unit NULLS LAST, c.price_ron
-  LIMIT 1
+  ) ranked
+  -- mediana: 1 produs -> 1, 2 -> 2, 3 -> 2, 4 -> 3, 5 -> 3; fără preț convertibil -> primul (preț NULL)
+  WHERE ranked.price_rank = ranked.priced_products / 2 + 1
 ) best ON true;
 
 -- Rețeta cu lista de ingrediente. Fiecare element din `ingredients` are câmpurile rândului

@@ -9,6 +9,7 @@ export const colors = {
   line: '#E7E5E4',
   placeholder: '#EFEDEA',
   accent: '#3F6212',
+  accentSoft: '#F3F6EC', // accent ~6% peste alb: fundalul unei opțiuni alese
   danger: '#B91C1C',
 } as const;
 

@@ -63,16 +63,18 @@ export default function PlanScreen() {
         ) : null}
       </View>
 
-      {isPending
-        ? [0, 1].map((i) => <CardSkeleton key={i} />)
-        : list.map((recipe, index) => (
-            <FadeIn key={recipe.slug} index={index}>
-              <RecipeCard
-                recipe={recipe}
-                onPress={() => router.push({ pathname: '/recipe/[slug]', params: { slug: recipe.slug } })}
-              />
-            </FadeIn>
-          ))}
+      <View style={styles.list}>
+        {isPending
+          ? [0, 1, 2].map((i) => <CardSkeleton key={i} />)
+          : list.map((recipe, index) => (
+              <FadeIn key={recipe.slug} index={index}>
+                <RecipeCard
+                  recipe={recipe}
+                  onPress={() => router.push({ pathname: '/recipe/[slug]', params: { slug: recipe.slug } })}
+                />
+              </FadeIn>
+            ))}
+      </View>
     </ScrollView>
   );
 }
@@ -80,6 +82,7 @@ export default function PlanScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.xxl },
+  list: { gap: space.md },
   header: { gap: space.xs, paddingHorizontal: space.xs },
   title: { fontSize: 34, fontWeight: '700', letterSpacing: -0.6, color: colors.ink },
   subtitle: { fontSize: 15, color: colors.muted, fontVariant: ['tabular-nums'] },

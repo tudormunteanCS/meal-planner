@@ -28,8 +28,10 @@ export function CardSkeleton() {
   return (
     <View style={styles.skeleton} accessibilityLabel="Se încarcă">
       <View style={styles.skeletonImage} />
-      <View style={[styles.skeletonLine, { width: '30%', height: 10 }]} />
-      <View style={[styles.skeletonLine, { width: '70%' }]} />
+      <View style={styles.skeletonBody}>
+        <View style={[styles.skeletonLine, { width: '80%' }]} />
+        <View style={[styles.skeletonLine, { width: '55%', height: 12 }]} />
+      </View>
     </View>
   );
 }
@@ -46,7 +48,18 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ink,
   },
   buttonText: { color: colors.surface, fontSize: 15, fontWeight: '600' },
-  skeleton: { gap: space.sm },
-  skeletonImage: { width: '100%', aspectRatio: 4 / 3, borderRadius: radius.lg, backgroundColor: colors.placeholder },
-  skeletonLine: { height: 16, borderRadius: 6, backgroundColor: colors.placeholder, marginLeft: space.xs },
+  // Aceeași formă ca RecipeCard: poza în stânga, textul în dreapta.
+  skeleton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.md,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.line,
+    backgroundColor: colors.surface,
+  },
+  skeletonImage: { width: 116, height: 116, borderRadius: radius.md, backgroundColor: colors.placeholder },
+  skeletonBody: { flex: 1, gap: space.sm },
+  skeletonLine: { height: 16, borderRadius: 6, backgroundColor: colors.placeholder },
 });
